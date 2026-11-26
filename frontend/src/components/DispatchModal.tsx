@@ -7,9 +7,10 @@ interface DispatchModalProps {
   onClose: () => void;
   onSuccess: () => void;
   userRole?: UserRole;
+  userId?: number | string;
 }
 
-export default function DispatchModal({ isOpen, onClose, onSuccess, userRole = 'guest' }: DispatchModalProps) {
+export default function DispatchModal({ isOpen, onClose, onSuccess, userRole = 'guest', userId }: DispatchModalProps) {
   const [incidentType, setIncidentType] = useState<'emergency' | 'security'>(
     userRole === 'passenger' ? 'security' : 'emergency'
   );
@@ -23,7 +24,10 @@ export default function DispatchModal({ isOpen, onClose, onSuccess, userRole = '
   // Emergency fields
   const [metroId, setMetroId] = useState(1);
   const [trackId, setTrackId] = useState(1);
-  const reporterId = 2;
+  const reporterId =
+    userRole === 'employee' && Number.isInteger(Number(userId)) && Number(userId) > 0
+      ? Number(userId)
+      : 2;
   const [breakdown, setBreakdown] = useState(true);
   const [power, setPower] = useState(false);
   const [signalFailure, setSignalFailure] = useState(false);
@@ -45,48 +49,58 @@ export default function DispatchModal({ isOpen, onClose, onSuccess, userRole = '
     setMessage('');
 
     try {
-      if (incidentType === 'emergency') {
-        const res = await fetch('/api/v1/incidents/emergency', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            metro_id: metroId,
-            track_id: trackId,
-            reporter_emp_id: reporterId,
-            breakdown,
-            power,
-            signal_failure: signalFailure,
-            location_description: locationDesc
-          })
-        });
-        const data = await res.json();
-        if (data.status === 'success') {
-          setMessage("ALERT LOGGED: Technical team notified and track status updated.");
-          setTimeout(() => {
-            onSuccess();
-            onClose();
-          }, 1200);
-        }
-      } else {
-        const res = await fetch('/api/v1/incidents/security', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            station_id: stationId,
-            reporter_emp_id: reporterId,
-            incident_type: securityCategory,
-            details
-          })
-        });
-        const data = await res.json();
-        if (data.status === 'success') {
-          setMessage("ALERT LOGGED: Station staff and security team notified.");
-          setTimeout(() => {
-            onSuccess();
-            onClose();
-          }, 1200);
-        }
+      const endpoint =
+        incidentType === 'emergency'
+          ? '/api/v1/incidents/emergency'
+          : '/api/v1/incidents/security';
+
+      const payload =
+        incidentType === 'emergency'
+          ? {
+              metro_id: metroId,
+              track_id: trackId,
+              reporter_emp_id: reporterId,
+              breakdown,
+              power,
+              signal_failure: signalFailure,
+              location_description: locationDesc,
+            }
+          : {
+              station_id: stationId,
+              reporter_emp_id: reporterId,
+              incident_type: securityCategory,
+              details,
+            };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
       }
+
+      if (!res.ok || !data || data.status !== 'success') {
+        const errDetail = data?.detail || data?.message || rawText || `HTTP ${res.status}`;
+        setMessage(`Failed: ${errDetail}`);
+        return;
+      }
+
+      setMessage(
+        incidentType === 'emergency'
+          ? 'ALERT LOGGED: Technical team notified and track status updated.'
+          : 'ALERT LOGGED: Station staff and security team notified.'
+      );
+      setTimeout(() => {
+        onSuccess();
+        onClose();
+      }, 900);
     } catch (err: any) {
       setMessage(`Failed: ${err.message}`);
     } finally {

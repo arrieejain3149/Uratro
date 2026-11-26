@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.database import get_db
+from app.database import get_db, get_next_minimal_id
 from app.schemas import MaintenanceJobCreate, MaintenanceStatusUpdate
 
 router = APIRouter(prefix="/api/v1/maintenance", tags=["Maintenance Operations"])
@@ -32,11 +32,11 @@ def list_maintenance_jobs():
 def create_maintenance_job(req: MaintenanceJobCreate):
     with get_db() as conn:
         with conn.cursor() as cur:
+            job_id = get_next_minimal_id(cur, "Maintenance_Job", "Job_ID")
             cur.execute("""
-                INSERT INTO Maintenance_Job (Metro_ID, Component, Job_Type, Scheduled_Date, Resolution_Status)
-                VALUES (%s, %s, %s, COALESCE(%s, NOW()), 'Scheduled');
-            """, (req.metro_id, req.component, req.job_type, req.scheduled_date))
-            job_id = cur.lastrowid
+                INSERT INTO Maintenance_Job (Job_ID, Metro_ID, Component, Job_Type, Scheduled_Date, Resolution_Status)
+                VALUES (%s, %s, %s, %s, COALESCE(%s, NOW()), 'Scheduled');
+            """, (job_id, req.metro_id, req.component, req.job_type, req.scheduled_date))
 
             if req.engineer_ids:
                 for eid in req.engineer_ids:

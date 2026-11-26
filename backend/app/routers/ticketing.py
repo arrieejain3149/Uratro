@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from app.database import get_db
+from app.database import get_db, get_next_minimal_id
 from app.schemas import TapInRequest, TapOutRequest, TicketBookingRequest, WalletTopUpRequest
 
 router = APIRouter(prefix="/api/v1/ticketing", tags=["Ticketing & Commuters"])
@@ -124,12 +124,12 @@ def book_ticket(req: TicketBookingRequest):
                 if current_bal < req.fare:
                     raise HTTPException(status_code=400, detail=f"Insufficient balance (₹{current_bal:.2f}). Please top up.")
 
-            # 3. Insert into Ticket
+            # 3. Insert into Ticket with minimal sequential Ticket_ID
+            ticket_id = get_next_minimal_id(cur, "Ticket", "Ticket_ID")
             cur.execute("""
-                INSERT INTO Ticket (Passenger_ID, Entry_Station_ID, Exit_Station_ID, Entry_Time, Exit_Time, Fare, Payment_Method)
-                VALUES (%s, %s, %s, NOW(), DATE_ADD(NOW(), INTERVAL 25 MINUTE), %s, %s);
-            """, (req.passenger_id, req.entry_station_id, req.exit_station_id, req.fare, req.payment_method))
-            ticket_id = cur.lastrowid
+                INSERT INTO Ticket (Ticket_ID, Passenger_ID, Entry_Station_ID, Exit_Station_ID, Entry_Time, Exit_Time, Fare, Payment_Method)
+                VALUES (%s, %s, %s, %s, NOW(), DATE_ADD(NOW(), INTERVAL 25 MINUTE), %s, %s);
+            """, (ticket_id, req.passenger_id, req.entry_station_id, req.exit_station_id, req.fare, req.payment_method))
 
             # 4. Deduct balance if Smart Card
             new_balance = float(passenger.get("Card_Balance", 0.0) or 0.0)

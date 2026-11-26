@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Body
 from typing import Dict, Any, List
-from app.database import get_db
+from app.database import get_db, get_next_minimal_id
 import datetime
 from decimal import Decimal
 
@@ -64,7 +64,8 @@ def get_table_data(table_name: str):
                     break
 
             # 2. Get rows
-            cur.execute(f"SELECT * FROM `{valid_table}` LIMIT 100;")
+            order_clause = f" ORDER BY `{pk_col}` ASC" if pk_col else ""
+            cur.execute(f"SELECT * FROM `{valid_table}`{order_clause} LIMIT 100;")
             raw_rows = cur.fetchall()
             serialized_rows = [
                 {k: serialize_val(v) for k, v in row.items()}
@@ -90,11 +91,17 @@ def insert_record(table_name: str, data: Dict[str, Any] = Body(...)):
         with conn.cursor() as cur:
             # Verify valid columns
             cur.execute("""
-                SELECT COLUMN_NAME, EXTRA
+                SELECT COLUMN_NAME, COLUMN_KEY, EXTRA
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = 'smart_metro_db' AND TABLE_NAME = %s;
             """, (valid_table,))
             col_meta = {c["COLUMN_NAME"]: c for c in cur.fetchall()}
+
+            auto_inc_pk = None
+            for col_name, meta in col_meta.items():
+                if meta.get("EXTRA") == "auto_increment" and meta.get("COLUMN_KEY") == "PRI":
+                    auto_inc_pk = col_name
+                    break
 
             # Filter data to valid columns and exclude auto_increment if empty
             filtered_data = {}
@@ -107,6 +114,11 @@ def insert_record(table_name: str, data: Dict[str, Any] = Body(...)):
             if not filtered_data:
                 raise HTTPException(status_code=400, detail="No valid columns provided.")
 
+            assigned_id = None
+            if auto_inc_pk and auto_inc_pk not in filtered_data:
+                assigned_id = get_next_minimal_id(cur, valid_table, auto_inc_pk)
+                filtered_data[auto_inc_pk] = assigned_id
+
             keys = list(filtered_data.keys())
             vals = [filtered_data[k] for k in keys]
             cols_clause = ", ".join([f"`{k}`" for k in keys])
@@ -114,7 +126,7 @@ def insert_record(table_name: str, data: Dict[str, Any] = Body(...)):
 
             sql = f"INSERT INTO `{valid_table}` ({cols_clause}) VALUES ({placeholders});"
             cur.execute(sql, vals)
-            new_id = cur.lastrowid
+            new_id = assigned_id if assigned_id is not None else cur.lastrowid
 
             return {
                 "status": "success",

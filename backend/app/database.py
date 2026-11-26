@@ -41,3 +41,13 @@ def get_db():
         yield conn
     finally:
         conn.close()
+
+def get_next_minimal_id(cur, table_name: str, pk_col: str) -> int:
+    """Compute next sequential ID below TiDB's 30k+ auto-ID batch jumps."""
+    cur.execute(f"SELECT `{pk_col}` AS id FROM `{table_name}`;")
+    existing_ids = {int(r["id"]) for r in cur.fetchall() if r.get("id") is not None}
+    low_ids = [i for i in existing_ids if i < 30000]
+    candidate = (max(low_ids) + 1) if low_ids else 1
+    while candidate in existing_ids:
+        candidate += 1
+    return candidate

@@ -23,6 +23,7 @@ export default function AuthModal({
   const [inputVal, setInputVal] = useState('');
   const [passcode, setPasscode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   if (!isOpen) return null;
 
@@ -33,30 +34,116 @@ export default function AuthModal({
     setErrorMsg('');
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (selectedRole === 'passenger') {
-      const pId = parseInt(inputVal || '1', 10);
-      onLogin({
-        role: 'passenger',
-        id: pId,
-        name: pId === 1 ? 'Rahul Sharma' : `Passenger #${pId}`,
-        contact: '9876543210',
-        balance: 390.0,
-      });
-      onClose();
+      const rawId = inputVal.trim();
+      const parsedId = rawId ? Number(rawId) : null;
+
+      if (rawId && (parsedId === null || !Number.isInteger(parsedId) || parsedId <= 0)) {
+        setErrorMsg(`Invalid Passenger ID "${rawId}". Enter a numeric Passenger ID (e.g. 1, 2).`);
+        return;
+      }
+
+      setIsLoggingIn(true);
+      try {
+        const res = await fetch('/api/v1/ticketing/passengers');
+        const data = res.ok ? await res.json() : null;
+        const passengers: Array<{
+          Passenger_ID: number;
+          Name: string;
+          Contact: string;
+          Card_Balance: number | string;
+        }> = data?.status === 'success' && Array.isArray(data.data) ? data.data : [];
+
+        if (passengers.length > 0) {
+          const match = parsedId !== null
+            ? passengers.find((p) => p.Passenger_ID === parsedId)
+            : passengers.find((p) => p.Passenger_ID === 1) || passengers[0];
+
+          if (!match) {
+            setErrorMsg(`Passenger ID #${parsedId} not found in database.`);
+            return;
+          }
+
+          onLogin({
+            role: 'passenger',
+            id: match.Passenger_ID,
+            name: match.Name,
+            contact: match.Contact,
+            balance: parseFloat(String(match.Card_Balance ?? '0')),
+          });
+          onClose();
+          return;
+        }
+      } catch {
+        setErrorMsg('Unable to reach server to verify Passenger ID.');
+        return;
+      } finally {
+        setIsLoggingIn(false);
+      }
+
+      setErrorMsg('Unable to verify Passenger ID from database.');
+      return;
     } else if (selectedRole === 'employee') {
       if (passcode && passcode !== 'crew2026') {
         setErrorMsg('Invalid staff passcode. Demo code: crew2026');
         return;
       }
+
+      const rawId = inputVal.trim();
+      const normalizedStr = rawId.replace(/^emp[-_\s]*/i, '');
+      const parsedEmpId = rawId ? Number(normalizedStr) : 2;
+
+      if (rawId && (!Number.isInteger(parsedEmpId) || parsedEmpId <= 0)) {
+        setErrorMsg(`Invalid Employee ID "${rawId}". Enter a numeric ID like 1, 2, or EMP-1.`);
+        return;
+      }
+
+      setIsLoggingIn(true);
+      try {
+        const res = await fetch('/api/v1/fleet/employees');
+        const data = res.ok ? await res.json() : null;
+        const employees: Array<{ Emp_ID: number; Name: string; Role: string; Shift: string }> =
+          data?.status === 'success' && Array.isArray(data.data) ? data.data : [];
+
+        if (employees.length > 0) {
+          const match = rawId
+            ? employees.find((emp) => emp.Emp_ID === parsedEmpId)
+            : employees.find((emp) => emp.Emp_ID === 2) || employees[0];
+
+          if (!match) {
+            setErrorMsg(`Employee ID #${parsedEmpId} not found in database.`);
+            return;
+          }
+
+          onLogin({
+            role: 'employee',
+            id: match.Emp_ID,
+            name: match.Name,
+            badge: `${match.Role} • ${match.Shift} Shift`,
+          });
+          onClose();
+          return;
+        }
+      } catch {
+        // Fallback only when backend employee lookup is unreachable
+      } finally {
+        setIsLoggingIn(false);
+      }
+
+      if (rawId) {
+        setErrorMsg('Unable to verify Employee ID from server right now.');
+        return;
+      }
+
       onLogin({
         role: 'employee',
-        id: inputVal || 'EMP-101',
+        id: 2,
         name: 'Vikram Singh',
-        badge: 'Senior Pilot & Depot Supervisor',
+        badge: 'Engineer • Evening Shift',
       });
       onClose();
     } else if (selectedRole === 'admin') {
@@ -151,7 +238,7 @@ export default function AuthModal({
                 type="text"
                 value={inputVal}
                 onChange={(e) => setInputVal(e.target.value)}
-                placeholder="Enter Passenger ID (e.g. 1)"
+                placeholder="Enter Passenger ID (e.g. 1, 2)"
                 className="w-full bg-[#121214] border border-[#27272A] rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C5A880] font-mono"
               />
               <p className="text-[10px] text-neutral-500 mt-1">
@@ -170,9 +257,12 @@ export default function AuthModal({
                   type="text"
                   value={inputVal}
                   onChange={(e) => setInputVal(e.target.value)}
-                  placeholder="e.g. EMP-101"
+                  placeholder="Enter Employee ID (e.g. 1, 2 or EMP-1)"
                   className="w-full bg-[#121214] border border-[#27272A] rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-[#C5A880] font-mono"
                 />
+                <p className="text-[10px] text-neutral-500 mt-1">
+                  Linked to Employee records in database.
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-neutral-400 font-mono mb-1.5">
@@ -216,9 +306,10 @@ export default function AuthModal({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xs bg-[#C5A880] hover:bg-[#D4AF37] text-neutral-950 text-xs font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+              disabled={isLoggingIn}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xs bg-[#C5A880] hover:bg-[#D4AF37] text-neutral-950 text-xs font-semibold tracking-wider uppercase transition-colors cursor-pointer disabled:opacity-50"
             >
-              <span>Login</span>
+              <span>{isLoggingIn ? 'Logging in...' : 'Login'}</span>
             </button>
           </div>
         </form>

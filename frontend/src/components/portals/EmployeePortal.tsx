@@ -115,7 +115,7 @@ export default function EmployeePortal({
           <div className="px-3.5 py-2 rounded-xs bg-[#18181B] border border-[#27272A] flex items-center gap-3">
             <div>
               <div className="text-[9px] uppercase tracking-wider text-neutral-400 font-mono">
-                Staff ID: {authUser.id || 'EMP-101'}
+                Staff ID: {authUser.id || 2}
               </div>
               <div className="text-xs font-medium text-white">{authUser.name}</div>
             </div>

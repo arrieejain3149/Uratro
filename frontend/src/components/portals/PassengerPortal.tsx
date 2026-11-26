@@ -10,6 +10,13 @@ interface StationItem {
   Status: string;
 }
 
+interface PassengerProfile {
+  Passenger_ID: number;
+  Name: string;
+  Contact: string;
+  Card_Balance: number;
+}
+
 interface PassengerPortalProps {
   authUser: AuthUser;
   onOpenAuthModal: () => void;
@@ -24,7 +31,8 @@ export default function PassengerPortal({
   const [originId, setOriginId] = useState<number>(1);
   const [destId, setDestId] = useState<number>(7);
   const [paymentMethod, setPaymentMethod] = useState<'Smart Card' | 'Simulated UPI'>('Smart Card');
-  const [walletBalance, setWalletBalance] = useState<number>(authUser.balance || 390.0);
+  const [walletBalance, setWalletBalance] = useState<number>(authUser.balance ?? 0);
+  const [passengerProfile, setPassengerProfile] = useState<PassengerProfile | null>(null);
   const [isBooking, setIsBooking] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const [activeTicket, setActiveTicket] = useState<TicketData | null>(null);
@@ -49,15 +57,17 @@ export default function PassengerPortal({
   }, []);
 
   // Fetch passenger tickets and balance
-  const fetchPassengerData = () => {
-    const pId = authUser.id || 1;
+  const fetchPassengerData = (resetActiveOnLoad = false) => {
+    const pId = Number(authUser.id);
+    if (!Number.isInteger(pId) || pId <= 0) return;
+
     // 1. Fetch tickets
     fetch(`/api/v1/ticketing/passenger/${pId}/tickets`)
       .then((res) => res.json())
       .then((data) => {
         if (data.status === 'success' && Array.isArray(data.data)) {
           setTicketHistory(data.data);
-          if (data.data.length > 0 && !activeTicket) {
+          if (data.data.length > 0 && (resetActiveOnLoad || !activeTicket)) {
             const first = data.data[0];
             setActiveTicket({
               ticket_id: first.Ticket_ID,
@@ -69,19 +79,28 @@ export default function PassengerPortal({
               entry_time: first.Entry_Time,
               payment_method: first.Payment_Method || 'Smart Card',
             });
+          } else if (resetActiveOnLoad && data.data.length === 0) {
+            setActiveTicket(null);
           }
         }
       })
       .catch((err) => console.error('Error fetching tickets:', err));
 
-    // 2. Fetch fresh passenger balance
+    // 2. Fetch fresh passenger profile & balance
     fetch('/api/v1/ticketing/passengers')
       .then((res) => res.json())
       .then((data) => {
         if (data.status === 'success' && Array.isArray(data.data)) {
           const match = data.data.find((p: any) => p.Passenger_ID === pId);
           if (match) {
-            setWalletBalance(parseFloat(match.Card_Balance || '0.0'));
+            const parsedBal = parseFloat(match.Card_Balance || '0.0');
+            setWalletBalance(parsedBal);
+            setPassengerProfile({
+              Passenger_ID: match.Passenger_ID,
+              Name: match.Name,
+              Contact: match.Contact || '—',
+              Card_Balance: parsedBal,
+            });
           }
         }
       })
@@ -89,7 +108,12 @@ export default function PassengerPortal({
   };
 
   useEffect(() => {
-    fetchPassengerData();
+    setActiveTicket(null);
+    setTicketHistory([]);
+    setBookingError('');
+    setPassengerProfile(null);
+    setWalletBalance(authUser.balance ?? 0);
+    fetchPassengerData(true);
   }, [authUser.id]);
 
   // Compute hops and fare
@@ -169,6 +193,10 @@ export default function PassengerPortal({
     }
   };
 
+  const displayId = passengerProfile?.Passenger_ID ?? authUser.id ?? '—';
+  const displayName = passengerProfile?.Name ?? authUser.name;
+  const displayContact = passengerProfile?.Contact ?? authUser.contact ?? '—';
+
   return (
     <div className="w-full h-full overflow-y-auto px-4 sm:px-8 md:px-12 py-6 sm:py-8 font-sans select-none text-white">
       {/* Header Bar */}
@@ -184,10 +212,10 @@ export default function PassengerPortal({
           <div className="px-3.5 py-2 rounded-xs bg-[#18181B] border border-[#27272A] flex items-center gap-3">
             <div>
               <div className="text-[9px] uppercase tracking-wider text-neutral-400 font-mono">
-                Passenger Card #{authUser.id || 1}
+                Passenger ID #{displayId} &bull; {displayContact}
               </div>
               <div className="text-xs font-medium text-white">
-                {authUser.name}
+                {displayName}
               </div>
             </div>
             <div className="h-6 w-[1px] bg-[#27272A]" />
@@ -274,6 +302,26 @@ export default function PassengerPortal({
           {/* Left: Journey Booking Form */}
           <div className="lg:col-span-6 space-y-6">
             <div className="p-6 rounded-xs bg-[#18181B] border border-[#27272A] space-y-5">
+              {/* Logged-in Passenger Details Strip */}
+              <div className="p-3 bg-[#121214] border border-[#27272A] rounded-xs grid grid-cols-2 gap-x-4 gap-y-2 text-xs font-mono">
+                <div>
+                  <span className="text-[9px] uppercase text-neutral-500 block">Passenger Name</span>
+                  <span className="text-white font-semibold">{displayName}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase text-neutral-500 block">Passenger ID</span>
+                  <span className="text-[#C5A880] font-semibold">#{displayId}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase text-neutral-500 block">Contact</span>
+                  <span className="text-neutral-200">{displayContact}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase text-neutral-500 block">Smart Card Balance</span>
+                  <span className="text-emerald-400 font-semibold">₹ {walletBalance.toFixed(2)}</span>
+                </div>
+              </div>
+
               <div>
                 <h2 className="text-base font-semibold text-white">
                   Select Origin & Destination
@@ -401,7 +449,7 @@ export default function PassengerPortal({
                 Active Digital Pass
               </span>
               <button
-                onClick={fetchPassengerData}
+                onClick={() => fetchPassengerData(false)}
                 className="text-[11px] text-neutral-400 hover:text-white flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
@@ -439,7 +487,7 @@ export default function PassengerPortal({
               </h2>
             </div>
             <button
-              onClick={fetchPassengerData}
+              onClick={() => fetchPassengerData(false)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xs border border-[#27272A] bg-[#18181B] hover:bg-neutral-800 text-neutral-300 text-xs font-mono cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />

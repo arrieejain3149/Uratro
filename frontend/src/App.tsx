@@ -30,6 +30,7 @@ export default function App() {
   const [isDispatchOpen, setIsDispatchOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [kpis, setKpis] = useState<any>(null);
+  const [incidentRefreshKey, setIncidentRefreshKey] = useState(0);
   const [showIntro, setShowIntro] = useState(true);
 
   // Decoupled Auth User State: defaults to GUEST_USER (No auto-login)
@@ -247,7 +248,7 @@ export default function App() {
         {activeTab === 'incidents' && (
           <div className="w-full h-full relative z-20 pt-16 sm:pt-20 pb-16">
             {authUser.role === 'employee' || authUser.role === 'admin' ? (
-              <IncidentsTab />
+              <IncidentsTab refreshTrigger={incidentRefreshKey} />
             ) : (
               <LockedNotice
                 title="Safety & Alerts Log Locked"
@@ -320,8 +321,12 @@ export default function App() {
       <DispatchModal
         isOpen={isDispatchOpen}
         onClose={() => setIsDispatchOpen(false)}
-        onSuccess={fetchKpis}
+        onSuccess={() => {
+          fetchKpis();
+          setIncidentRefreshKey((k) => k + 1);
+        }}
         userRole={authUser.role}
+        userId={authUser.id}
       />
 
       {/* Deluxe Smooth Intro Preloader */}

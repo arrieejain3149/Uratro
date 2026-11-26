@@ -1,25 +1,57 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ShieldCheck, Zap, Check } from 'lucide-react';
 
-export default function IncidentsTab() {
+interface IncidentsTabProps {
+  refreshTrigger?: number;
+}
+
+export default function IncidentsTab({ refreshTrigger = 0 }: IncidentsTabProps) {
   const [emergencies, setEmergencies] = useState<any[]>([]);
   const [securities, setSecurities] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
 
-  const fetchIncidents = () => {
-    Promise.all([
-      fetch('/api/v1/incidents/emergency').then(r => r.json()),
-      fetch('/api/v1/incidents/security').then(r => r.json())
-    ]).then(([emRes, secRes]) => {
-      if (emRes.status === 'success') setEmergencies(emRes.data);
-      if (secRes.status === 'success') setSecurities(secRes.data);
-    }).catch(err => console.error("Error loading incidents:", err))
-      .finally(() => setLoading(false));
+  const fetchIncidents = async () => {
+    setFetchError('');
+    try {
+      const [emResult, secResult] = await Promise.allSettled([
+        fetch('/api/v1/incidents/emergency').then(async (r) => {
+          if (!r.ok) throw new Error(`Emergency alerts HTTP ${r.status}`);
+          return r.json();
+        }),
+        fetch('/api/v1/incidents/security').then(async (r) => {
+          if (!r.ok) throw new Error(`Station alerts HTTP ${r.status}`);
+          return r.json();
+        }),
+      ]);
+
+      const errors: string[] = [];
+      if (emResult.status === 'fulfilled' && emResult.value?.status === 'success') {
+        setEmergencies(emResult.value.data);
+      } else if (emResult.status === 'rejected') {
+        errors.push(emResult.reason?.message || 'Failed to load emergency alerts');
+      }
+
+      if (secResult.status === 'fulfilled' && secResult.value?.status === 'success') {
+        setSecurities(secResult.value.data);
+      } else if (secResult.status === 'rejected') {
+        errors.push(secResult.reason?.message || 'Failed to load station alerts');
+      }
+
+      if (errors.length > 0) {
+        setFetchError(errors.join(' | '));
+      }
+    } catch (err: any) {
+      console.error('Error loading incidents:', err);
+      setFetchError(err?.message || 'Failed to load incidents');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     fetchIncidents();
-  }, []);
+  }, [refreshTrigger]);
 
   const handleResolveEmergency = async (id: number) => {
     try {
@@ -56,6 +88,12 @@ export default function IncidentsTab() {
           SAFETY SYSTEM: ACTIVE
         </div>
       </div>
+
+      {fetchError && (
+        <div className="p-3 bg-red-950/40 border border-red-800/60 rounded-xs text-red-300 text-xs font-mono">
+          {fetchError}
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center h-64 text-neutral-500 text-sm">
